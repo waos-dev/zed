@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 240
     permissions:
-      # The GitHub release, made and given the package and its index.
+      # The GitHub release, made and given the package, its index and its pictures.
       contents: write
     steps:
       - uses: actions/checkout@v4
@@ -98,10 +98,13 @@ jobs:
           waos package -p zed_waos
           waos package verify "target/waos/dev.waos.zed-$VERSION.wapk"
 
-      - name: The package and its index, on the GitHub release
+      # Every file `waos package` writes beside the index: the package, the index, and the icon
+      # and screenshots it lists, all PNGs; a picture the index lists but the release lacks is a
+      # 404 to every store that shows it.
+      - name: The package, its index and its pictures, on the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --latest --title "Zed for WaOS $VERSION" --notes "Zed for WaOS $VERSION, \`dev.waos.zed\`. Add \`github.com/waos-dev/zed\` as a source in WaOS to install it."
-          gh release upload "$TAG" "target/waos/dev.waos.zed-$VERSION.wapk" target/waos/index.json --clobber
+          gh release upload "$TAG" target/waos/*.wapk target/waos/*.png target/waos/index.json --clobber
