@@ -66,7 +66,7 @@ git = { workspace = true, features = ["test-support"] }
 [features]
 test-support = ["gpui/test-support", "git/test-support", "util/test-support"]
 
-# WaOS port: a WASI component watches files through WaOS's `file-watching`.
+# WaOS port: a WASI component watches files through WaOS's `file-watcher`.
 [target.'cfg(target_os = "wasi")'.dependencies]
 wasdk.workspace = true
 

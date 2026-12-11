@@ -1,4 +1,4 @@
-//! WaOS port: the native watcher of a WASI component, over WaOS's `file-watching`, in place of
+//! WaOS port: the native watcher of a WASI component, over WaOS's `file-watcher`, in place of
 //! notify's, which has no backend on WASI (its poll watcher needs a thread).
 //!
 //! A watch is of a folder the program holds, opened from the preopened root at the path Zed
@@ -8,7 +8,7 @@
 //! that file's changes told, as notify's inotify backend watches a file. WaOS watches recursively on every system, inotify's folder
 //! by folder work included, so Zed registers one watch per root (`OsWatcherKind::is_recursive`).
 //!
-//! `file-watching.watch` is asynchronous and `WatchBackend::watch` is not: each watch is started
+//! `file-watcher.watch` is asynchronous and `WatchBackend::watch` is not: each watch is started
 //! in a task of its own, which reports a failure to start through the event sink, as notify
 //! reports its backend's errors, rather than from `watch`.
 
@@ -21,7 +21,7 @@ use futures::FutureExt as _;
 use futures::channel::oneshot;
 use notify::event::{CreateKind, Flag, ModifyKind, RemoveKind, RenameMode};
 use notify::{Event, EventKind};
-use wasdk::file_watching::{self, Change};
+use wasdk::file_watcher::{self, Change};
 use wasdk::filesystem::{Descriptor, DescriptorFlags, OpenFlags, PathFlags};
 
 use super::WatchBackend;
@@ -122,7 +122,7 @@ async fn report_changes(
     let recursive = recursive && watched.file.is_none();
     let watching = async {
         let descriptor = open_folder(&folder).await?;
-        let mut batches = file_watching::watch(&descriptor, recursive, LATENCY_MS)
+        let mut batches = file_watcher::watch(&descriptor, recursive, LATENCY_MS)
             .await
             .map_err(|error| format!("WaOS would not watch it: {error:?}"))?;
         log::info!(
