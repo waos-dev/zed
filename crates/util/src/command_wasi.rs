@@ -390,40 +390,207 @@ fn gone() -> io::Error {
     io::Error::other("the child's task ended before it said how the child ended")
 }
 
-/// Sandboxed WaOS4 placeholder until local Wasm shell (`brush`) spawning is wired.
-async fn run(
-    command: Command,
-    _input: mpsc::UnboundedReceiver<Vec<u8>>,
-    _output: mpsc::UnboundedSender<io::Result<Vec<u8>>>,
-    _errors: mpsc::UnboundedSender<io::Result<Vec<u8>>>,
-    _signals: mpsc::UnboundedReceiver<Signal>,
-) -> io::Result<ExitStatus> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        format!(
-            "subprocesses are not yet enabled in sandboxed WaOS4 mode: {:?}",
-            command.program
-        ),
-    ))
+fn build_wasdk_command(command: &Command, reason: &str) -> wasdk::process::Command {
+    let mut cmd = wasdk::process::Command::new(command.program.to_string_lossy().into_owned());
+    cmd.args(
+        command
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned()),
+    );
+    cmd.envs(command.variables.iter().map(|(k, v)| {
+        (
+            k.to_string_lossy().into_owned(),
+            v.to_string_lossy().into_owned(),
+        )
+    }));
+    if let Some(dir) = &command.current_dir {
+        cmd.current_dir(dir.to_string_lossy().into_owned());
+    }
+    cmd.permission_reason(reason);
+    cmd
 }
 
-/// Sandboxed WaOS4 placeholder until local Wasm shell (`brush`) terminal spawning is wired.
+fn map_exit_status(status: wasdk::process::ExitStatus) -> io::Result<ExitStatus> {
+    match status {
+        wasdk::process::ExitStatus::Exited(code) => Ok(ExitStatus {
+            code: Some(code as i32),
+            signaled: false,
+        }),
+        wasdk::process::ExitStatus::Killed => Ok(ExitStatus {
+            code: None,
+            signaled: true,
+        }),
+        wasdk::process::ExitStatus::Crashed(reason) => Err(io::Error::other(reason)),
+    }
+}
+
+async fn run(
+    command: Command,
+    mut input: mpsc::UnboundedReceiver<Vec<u8>>,
+    output: mpsc::UnboundedSender<io::Result<Vec<u8>>>,
+    errors: mpsc::UnboundedSender<io::Result<Vec<u8>>>,
+    mut signals: mpsc::UnboundedReceiver<Signal>,
+) -> io::Result<ExitStatus> {
+    let child = build_wasdk_command(&command, "run sandboxed commands from Zed")
+        .spawn()
+        .await?;
+    let (stdin, stdout, stderr, process) = child.into_parts();
+
+    let pump_stdin = async move {
+        if let Some(writer) = stdin {
+            while let Some(bytes) = input.next().await {
+                if writer.write(bytes).await.is_err() {
+                    break;
+                }
+            }
+            drop(writer);
+        }
+    };
+
+    let pump_stdout = async move {
+        if let Some(reader) = stdout {
+            loop {
+                match reader.read(64 * 1024).await {
+                    Ok(bytes) if bytes.is_empty() => break,
+                    Ok(bytes) => {
+                        if output.unbounded_send(Ok(bytes)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        let _ = output.unbounded_send(Err(io::Error::other(err)));
+                        break;
+                    }
+                }
+            }
+        }
+    };
+
+    let pump_stderr = async move {
+        if let Some(reader) = stderr {
+            loop {
+                match reader.read(64 * 1024).await {
+                    Ok(bytes) if bytes.is_empty() => break,
+                    Ok(bytes) => {
+                        if errors.unbounded_send(Ok(bytes)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        let _ = errors.unbounded_send(Err(io::Error::other(err)));
+                        break;
+                    }
+                }
+            }
+        }
+    };
+
+    let process = std::rc::Rc::new(process);
+    let signal_proc = process.clone();
+    let watch_signals = async move {
+        while let Some(sig) = signals.next().await {
+            match sig {
+                Signal::Kill | Signal::Hangup => signal_proc.kill(),
+            }
+        }
+    };
+
+    let wait_proc = async {
+        let status = process.wait().await;
+        map_exit_status(status)
+    };
+
+    let mut pump_stdin = std::pin::pin!(pump_stdin.fuse());
+    let mut watch_signals = std::pin::pin!(watch_signals.fuse());
+    let wait_and_drain = async {
+        let (status, (), ()) = futures::join!(wait_proc, pump_stdout, pump_stderr);
+        status
+    };
+    let mut wait_and_drain = std::pin::pin!(wait_and_drain.fuse());
+
+    loop {
+        futures::select_biased! {
+            status = wait_and_drain => return status,
+            () = pump_stdin => {},
+            () = watch_signals => {},
+        }
+    }
+}
+
 async fn run_in_terminal(
     command: Command,
-    _size: TerminalSize,
-    _input: mpsc::UnboundedReceiver<Vec<u8>>,
-    _sizes: mpsc::UnboundedReceiver<TerminalSize>,
-    _output: mpsc::UnboundedSender<io::Result<Vec<u8>>>,
-    _signals: mpsc::UnboundedReceiver<Signal>,
+    size: TerminalSize,
+    mut input: mpsc::UnboundedReceiver<Vec<u8>>,
+    mut sizes: mpsc::UnboundedReceiver<TerminalSize>,
+    output: mpsc::UnboundedSender<io::Result<Vec<u8>>>,
+    mut signals: mpsc::UnboundedReceiver<Signal>,
 ) -> io::Result<ExitStatus> {
-    let _ = Signal::Hangup;
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        format!(
-            "terminal shell is not yet enabled in sandboxed WaOS4 mode: {:?}",
-            command.program
-        ),
-    ))
+    let child = build_wasdk_command(&command, "open an interactive terminal shell")
+        .spawn_in_terminal(size.columns, size.rows)
+        .await?;
+    let (term_in, mut term_out, control, process) = child.into_parts();
+
+    let pump_input = async move {
+        while let Some(bytes) = input.next().await {
+            if term_in.write(bytes).await.is_err() {
+                break;
+            }
+        }
+        drop(term_in);
+    };
+
+    let pump_sizes = async move {
+        while let Some(next_size) = sizes.next().await {
+            control.resize(next_size.columns, next_size.rows);
+        }
+    };
+
+    let pump_output = async move {
+        loop {
+            match term_out.read(64 * 1024).await {
+                Ok(bytes) if bytes.is_empty() => break,
+                Ok(bytes) => {
+                    if output.unbounded_send(Ok(bytes)).is_err() {
+                        break;
+                    }
+                }
+                Err(err) => {
+                    let _ = output.unbounded_send(Err(err));
+                    break;
+                }
+            }
+        }
+    };
+
+    let process = std::rc::Rc::new(process);
+    let signal_proc = process.clone();
+    let watch_signals = async move {
+        while let Some(sig) = signals.next().await {
+            match sig {
+                Signal::Kill | Signal::Hangup => signal_proc.kill(),
+            }
+        }
+    };
+
+    let wait_and_drain = async {
+        let (status, ()) = futures::join!(process.wait(), pump_output);
+        map_exit_status(status)
+    };
+
+    let mut pump_input = std::pin::pin!(pump_input.fuse());
+    let mut pump_sizes = std::pin::pin!(pump_sizes.fuse());
+    let mut watch_signals = std::pin::pin!(watch_signals.fuse());
+    let mut wait_and_drain = std::pin::pin!(wait_and_drain.fuse());
+
+    loop {
+        futures::select_biased! {
+            status = wait_and_drain => return status,
+            () = pump_input => {},
+            () = pump_sizes => {},
+            () = watch_signals => {},
+        }
+    }
 }
 
 /// A child's input: what is written goes to the machine in order.

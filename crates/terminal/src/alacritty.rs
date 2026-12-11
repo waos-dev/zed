@@ -1350,15 +1350,9 @@ mod machine_terminal {
         }
     }
 
-    /// The machine's user's login shell, started as alacritty starts the user's shell: as a login
-    /// shell on macOS (alacritty through `login`, here with `-l`), as it is elsewhere.
+    /// Default WaOS sandboxed shell.
     fn login_shell() -> Command {
-        let mut command = Command::new(util::shell::get_system_shell());
-        let on_macos = matches!(wasdk::system::os(), wasdk::system::OperatingSystem::Macos);
-        if on_macos {
-            command.arg("-l");
-        }
-        command
+        Command::new(util::shell::get_system_shell())
     }
 
     pub(in super::super) fn open_pty(

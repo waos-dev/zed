@@ -68,10 +68,10 @@ pub enum ShellKind {
     Elvish,
 }
 
-/// WaOS port: the shell is the machine's, whose user's login shell it says once connected.
+/// WaOS port: resolves the default sandboxed shell via `$SHELL` or `/bin/brush` -> `/bin/sh`.
 #[cfg(target_os = "wasi")]
 pub fn get_system_shell() -> String {
-    crate::machine::login_shell().unwrap_or("/bin/sh".to_string())
+    wasdk::process::default_shell()
 }
 
 #[cfg(not(target_os = "wasi"))]
