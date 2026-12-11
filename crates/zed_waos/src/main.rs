@@ -413,7 +413,6 @@ fn load_keymap(cx: &mut App) {
 /// (`util::machine`); then a window with an empty workspace, whose welcome page opens a folder of
 /// the machine through Zed's own folder prompt, so no dialog is shown before Zed has a window.
 async fn open_on_the_machine(app_state: Arc<AppState>, cx: &mut AsyncApp) {
-    util::machine::connect().await.log_err();
     let opening = cx.update(|cx| {
         workspace::open_new(OpenOptions::default(), app_state, cx, |_workspace, _window, _cx| {})
     });

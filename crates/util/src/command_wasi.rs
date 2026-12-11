@@ -22,11 +22,22 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::task::{Context, Poll};
 
 use futures::channel::{mpsc, oneshot};
-use futures::future::{self, Either, FutureExt as _, Shared};
+use futures::future::{FutureExt as _, Shared};
 use futures::{AsyncRead, AsyncWrite, StreamExt as _};
-use wasdk::machines::{self, ExitStatus as MachineExitStatus, Signal};
 
-pub use wasdk::machines::TerminalSize;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerminalSize {
+    pub columns: u16,
+    pub rows: u16,
+    pub width_in_pixels: u16,
+    pub height_in_pixels: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Signal {
+    Kill,
+    Hangup,
+}
 
 pub use std::process::Stdio;
 
@@ -62,29 +73,6 @@ impl ExitStatus {
 
     pub fn code(&self) -> Option<i32> {
         self.code
-    }
-
-    fn unknown() -> ExitStatus {
-        ExitStatus {
-            code: None,
-            signaled: false,
-        }
-    }
-}
-
-impl From<MachineExitStatus> for ExitStatus {
-    fn from(status: MachineExitStatus) -> Self {
-        match status {
-            MachineExitStatus::Exited(code) => ExitStatus {
-                code: Some(code as i32),
-                signaled: false,
-            },
-            MachineExitStatus::Signaled(_) => ExitStatus {
-                code: None,
-                signaled: true,
-            },
-            MachineExitStatus::Unknown => ExitStatus::unknown(),
-        }
     }
 }
 
@@ -218,21 +206,6 @@ impl Command {
 
     pub fn get_program(&self) -> &OsStr {
         &self.program
-    }
-
-    /// The machine's command for this one.
-    fn machine_command(&self) -> machines::Command {
-        let command = machines::Command::new(&self.program.to_string_lossy());
-        for argument in &self.args {
-            command.add_argument(&argument.to_string_lossy());
-        }
-        for (name, value) in &self.variables {
-            command.variable(&name.to_string_lossy(), &value.to_string_lossy());
-        }
-        if let Some(directory) = &self.current_dir {
-            command.working_directory(&directory.to_string_lossy());
-        }
-        command
     }
 }
 
@@ -417,116 +390,40 @@ fn gone() -> io::Error {
     io::Error::other("the child's task ended before it said how the child ended")
 }
 
-/// Runs `command` on the machine, carrying its pipes and signals, until it ends.
+/// Sandboxed WaOS4 placeholder until local Wasm shell (`brush`) spawning is wired.
 async fn run(
     command: Command,
-    mut input: mpsc::UnboundedReceiver<Vec<u8>>,
-    output: mpsc::UnboundedSender<io::Result<Vec<u8>>>,
-    errors: mpsc::UnboundedSender<io::Result<Vec<u8>>>,
-    mut signals: mpsc::UnboundedReceiver<Signal>,
+    _input: mpsc::UnboundedReceiver<Vec<u8>>,
+    _output: mpsc::UnboundedSender<io::Result<Vec<u8>>>,
+    _errors: mpsc::UnboundedSender<io::Result<Vec<u8>>>,
+    _signals: mpsc::UnboundedReceiver<Signal>,
 ) -> io::Result<ExitStatus> {
-    let machine = crate::machine::connect().await?;
-    let (child, pipes) = machine
-        .exec(&command.machine_command())
-        .await
-        .map_err(|error| {
-            io::Error::other(format!("{:?} did not start: {error:?}", command.program))
-        })?;
-    let carry_input = async {
-        while let Some(bytes) = input.next().await {
-            if pipes.write(bytes).await.is_err() {
-                break;
-            }
-        }
-        pipes.close_input();
-    };
-    let carry_output = carry(pipes.output(), output);
-    let carry_errors = carry(pipes.errors(), errors);
-    let status = wait_for_exit(&child, &mut signals);
-    let ((), (), (), status) = futures::join!(carry_input, carry_output, carry_errors, status);
-    Ok(status)
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!(
+            "subprocesses are not yet enabled in sandboxed WaOS4 mode: {:?}",
+            command.program
+        ),
+    ))
 }
 
-/// How `child` ended, sending it the signals the program sends meanwhile.
-async fn wait_for_exit(
-    child: &machines::Child,
-    signals: &mut mpsc::UnboundedReceiver<Signal>,
-) -> ExitStatus {
-    let mut exit = std::pin::pin!(child.exit_status());
-    loop {
-        match future::select(exit, signals.next()).await {
-            Either::Left((status, _)) => return ExitStatus::from(status),
-            Either::Right((Some(signal), pending)) => {
-                child.signal(signal);
-                exit = pending;
-            }
-            Either::Right((None, pending)) => return ExitStatus::from(pending.await),
-        }
-    }
-}
-
-/// Runs `command` in a terminal of the machine's, carrying its input, output, size and signals,
-/// until it ends.
+/// Sandboxed WaOS4 placeholder until local Wasm shell (`brush`) terminal spawning is wired.
 async fn run_in_terminal(
     command: Command,
-    size: TerminalSize,
-    mut input: mpsc::UnboundedReceiver<Vec<u8>>,
-    mut sizes: mpsc::UnboundedReceiver<TerminalSize>,
-    output: mpsc::UnboundedSender<io::Result<Vec<u8>>>,
-    mut signals: mpsc::UnboundedReceiver<Signal>,
+    _size: TerminalSize,
+    _input: mpsc::UnboundedReceiver<Vec<u8>>,
+    _sizes: mpsc::UnboundedReceiver<TerminalSize>,
+    _output: mpsc::UnboundedSender<io::Result<Vec<u8>>>,
+    _signals: mpsc::UnboundedReceiver<Signal>,
 ) -> io::Result<ExitStatus> {
-    let machine = crate::machine::connect().await?;
-    let (child, terminal) = machine
-        .exec_in_terminal(&command.machine_command(), size)
-        .await
-        .map_err(|error| {
-            io::Error::other(format!("{:?} did not start: {error:?}", command.program))
-        })?;
-    let typing = async {
-        while let Some(bytes) = input.next().await {
-            if terminal.write(bytes).await.is_err() {
-                break;
-            }
-        }
-        child.signal(Signal::Hangup);
-    };
-    let resizing = async {
-        while let Some(size) = sizes.next().await {
-            terminal.resize(size);
-        }
-    };
-    let showing = carry(terminal.output(), output);
-    let session = async { futures::join!(showing, wait_for_exit(&child, &mut signals)).1 };
-    // The program's side may stay open after the command ends; the command's end ends the run.
-    let controlling = async {
-        futures::join!(typing, resizing);
-        future::pending::<ExitStatus>().await
-    };
-    let status = future::select(std::pin::pin!(session), std::pin::pin!(controlling))
-        .await
-        .factor_first()
-        .0;
-    Ok(status)
-}
-
-/// Carries one of the machine's output streams into a child's pipe, until it ends.
-async fn carry(
-    stream: Option<wasdk::StreamReader<u8>>,
-    pipe: mpsc::UnboundedSender<io::Result<Vec<u8>>>,
-) {
-    let Some(mut stream) = stream else {
-        return;
-    };
-    loop {
-        let (result, chunk) = stream.read(Vec::with_capacity(16 * 1024)).await;
-        if !chunk.is_empty() {
-            // Read on even when nobody takes the pipe, so the command is never held up.
-            let _ = pipe.unbounded_send(Ok(chunk));
-        }
-        if result == wasdk::StreamResult::Dropped {
-            return;
-        }
-    }
+    let _ = Signal::Hangup;
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        format!(
+            "terminal shell is not yet enabled in sandboxed WaOS4 mode: {:?}",
+            command.program
+        ),
+    ))
 }
 
 /// A child's input: what is written goes to the machine in order.

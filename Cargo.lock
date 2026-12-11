@@ -5702,16 +5702,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "env_filter"
-version = "2.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "288efae2d67fb0418d01f837feb55c7a9cdc4c5db38d3dee91324a1c7ec6fd31"
-dependencies = [
- "log",
- "regex",
-]
-
-[[package]]
 name = "env_logger"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5732,7 +5722,7 @@ checksum = "13c863f0904021b108aa8b2f55046443e6b1ebde8fd4a15c399893aae4fa069f"
 dependencies = [
  "anstream",
  "anstyle",
- "env_filter 0.1.4",
+ "env_filter",
  "jiff",
  "log",
 ]
@@ -19844,10 +19834,8 @@ dependencies = [
 
 [[package]]
 name = "wasdk"
-version = "0.8.1"
-source = "git+https://github.com/waos-dev/waos?tag=v0.8.1#7f4ddb9d2857f0a112a9e3f617c10be7facfaeb2"
+version = "0.1.0"
 dependencies = [
- "inventory",
  "raw-window-handle",
  "wasdk-macros",
  "wit-bindgen 0.63.0",
@@ -19855,11 +19843,9 @@ dependencies = [
 
 [[package]]
 name = "wasdk-adapter-gpui"
-version = "0.8.1"
-source = "git+https://github.com/waos-dev/waos?tag=v0.8.1#7f4ddb9d2857f0a112a9e3f617c10be7facfaeb2"
+version = "0.1.0"
 dependencies = [
  "anyhow",
- "env_filter 2.1.0",
  "futures 0.3.34",
  "gpui",
  "gpui_wgpu",
@@ -19872,8 +19858,7 @@ dependencies = [
 
 [[package]]
 name = "wasdk-macros"
-version = "0.8.1"
-source = "git+https://github.com/waos-dev/waos?tag=v0.8.1#7f4ddb9d2857f0a112a9e3f617c10be7facfaeb2"
+version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -19882,8 +19867,7 @@ dependencies = [
 
 [[package]]
 name = "wasdk-wgpu"
-version = "0.8.1"
-source = "git+https://github.com/waos-dev/waos?tag=v0.8.1#7f4ddb9d2857f0a112a9e3f617c10be7facfaeb2"
+version = "0.1.0"
 dependencies = [
  "js-sys",
  "wasdk",

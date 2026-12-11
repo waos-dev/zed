@@ -1354,9 +1354,7 @@ mod machine_terminal {
     /// shell on macOS (alacritty through `login`, here with `-l`), as it is elsewhere.
     fn login_shell() -> Command {
         let mut command = Command::new(util::shell::get_system_shell());
-        let on_macos = util::machine::platform().is_some_and(|platform| {
-            matches!(platform.os, wasdk::machines::OperatingSystem::Macos)
-        });
+        let on_macos = matches!(wasdk::system::os(), wasdk::system::OperatingSystem::Macos);
         if on_macos {
             command.arg("-l");
         }
