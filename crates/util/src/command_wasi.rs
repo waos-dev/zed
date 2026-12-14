@@ -50,10 +50,7 @@ pub struct ExitStatus {
 
 impl Default for ExitStatus {
     fn default() -> Self {
-        ExitStatus {
-            code: Some(0),
-            signaled: false,
-        }
+        Self::from_code(0)
     }
 }
 
@@ -67,6 +64,13 @@ impl From<std::process::ExitStatus> for ExitStatus {
 }
 
 impl ExitStatus {
+    pub fn from_code(code: i32) -> Self {
+        Self {
+            code: Some(code),
+            signaled: false,
+        }
+    }
+
     pub fn success(&self) -> bool {
         self.code == Some(0)
     }
@@ -413,10 +417,7 @@ fn build_wasdk_command(command: &Command, reason: &str) -> wasdk::process::Comma
 
 fn map_exit_status(status: wasdk::process::ExitStatus) -> io::Result<ExitStatus> {
     match status {
-        wasdk::process::ExitStatus::Exited(code) => Ok(ExitStatus {
-            code: Some(code as i32),
-            signaled: false,
-        }),
+        wasdk::process::ExitStatus::Exited(code) => Ok(ExitStatus::from_code(code as i32)),
         wasdk::process::ExitStatus::Killed => Ok(ExitStatus {
             code: None,
             signaled: true,
@@ -528,7 +529,8 @@ async fn run_in_terminal(
 ) -> io::Result<ExitStatus> {
     let child = build_wasdk_command(&command, "open an interactive terminal shell")
         .spawn_in_terminal(size.columns, size.rows)
-        .await?;
+        .await
+        .map_err(|error| io::Error::new(error.kind(), format!("failed to spawn shell: {error}")))?;
     let (term_in, mut term_out, control, process) = child.into_parts();
 
     let pump_input = async move {

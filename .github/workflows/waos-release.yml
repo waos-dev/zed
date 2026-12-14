@@ -58,9 +58,6 @@ jobs:
           test "${TAG#waos-v}" = "$version" || { echo "tag $TAG, zed_waos $version"; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
-      # cc-rs's C compiler and WASI sysroot for wasm32-wasip3 (SQLite, aws-lc, tree-sitter and its
-      # grammars). wasi-sdk 34's own clang: rustc's wasip3 links with --cooperative-threading,
-      # which takes no C object built by an older LLVM.
       - name: wasi-sdk 34
         env:
           ARCHIVE: wasi-sdk-34.0-x86_64-linux.tar.gz
@@ -71,15 +68,7 @@ jobs:
           echo "$SHA256  $ARCHIVE" | sha256sum -c -
           tar -xzf "$ARCHIVE"
           rm "$ARCHIVE"
-          sdk="$RUNNER_TEMP/wasi-sdk-34.0-x86_64-linux"
-          {
-            echo "CC_wasm32_wasip3=$sdk/bin/clang"
-            echo "CXX_wasm32_wasip3=$sdk/bin/clang++"
-            echo "AR_wasm32_wasip3=$sdk/bin/llvm-ar"
-            echo "WASI_SYSROOT=$sdk/share/wasi-sysroot"
-            echo "CFLAGS_wasm32_wasip3=--sysroot=$sdk/share/wasi-sysroot"
-            echo "CXXFLAGS_wasm32_wasip3=--sysroot=$sdk/share/wasi-sysroot"
-          } >> "$GITHUB_ENV"
+          echo "WASI_SDK=$RUNNER_TEMP/wasi-sdk-34.0-x86_64-linux" >> "$GITHUB_ENV"
 
       # The `waos` of the WaOS revision the SDK is taken at, read from the lockfile so the two never
       # differ.
@@ -95,6 +84,7 @@ jobs:
           WAOS_SIGNING_KEY: ${{ secrets.WAOS_SIGNING_KEY }}
         run: |
           # waos runs cargo without --locked; the lockfile was checked to be current above.
+          . ./waos/env.sh
           waos package -p zed_waos
           waos package verify "target/waos/dev.waos.zed-$VERSION.wapk"
 

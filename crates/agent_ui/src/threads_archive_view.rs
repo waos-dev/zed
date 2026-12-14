@@ -1372,15 +1372,31 @@ impl PickerDelegate for ProjectPickerDelegate {
             })
             .collect();
 
-        let mut sibling_matches = gpui::block_on(fuzzy::match_strings(
-            &sibling_candidates,
-            query,
-            smart_case,
-            true,
-            100,
-            &Default::default(),
-            cx.background_executor().clone(),
-        ));
+        let mut sibling_matches = {
+            let cancel_flag = Default::default();
+            let fut = fuzzy::match_strings(
+                &sibling_candidates,
+                query,
+                smart_case,
+                true,
+                100,
+                &cancel_flag,
+                cx.background_executor().clone(),
+            );
+            #[cfg(not(target_os = "wasi"))]
+            {
+                gpui::block_on(fut)
+            }
+            // WaOS port: BackgroundExecutor::scoped awaits in place on wasm, so match_strings
+            // completes on the first poll without blocking.
+            #[cfg(target_os = "wasi")]
+            {
+                cx.foreground_executor()
+                    .block_with_timeout(std::time::Duration::ZERO, fut)
+                    .ok()
+                    .unwrap_or_default()
+            }
+        };
 
         sibling_matches.sort_unstable_by(|a, b| {
             b.score
@@ -1408,15 +1424,31 @@ impl PickerDelegate for ProjectPickerDelegate {
             })
             .collect();
 
-        let mut recent_matches = gpui::block_on(fuzzy::match_strings(
-            &recent_candidates,
-            query,
-            smart_case,
-            true,
-            100,
-            &Default::default(),
-            cx.background_executor().clone(),
-        ));
+        let mut recent_matches = {
+            let cancel_flag = Default::default();
+            let fut = fuzzy::match_strings(
+                &recent_candidates,
+                query,
+                smart_case,
+                true,
+                100,
+                &cancel_flag,
+                cx.background_executor().clone(),
+            );
+            #[cfg(not(target_os = "wasi"))]
+            {
+                gpui::block_on(fut)
+            }
+            // WaOS port: BackgroundExecutor::scoped awaits in place on wasm, so match_strings
+            // completes on the first poll without blocking.
+            #[cfg(target_os = "wasi")]
+            {
+                cx.foreground_executor()
+                    .block_with_timeout(std::time::Duration::ZERO, fut)
+                    .ok()
+                    .unwrap_or_default()
+            }
+        };
 
         recent_matches.sort_unstable_by(|a, b| {
             b.score

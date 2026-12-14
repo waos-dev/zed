@@ -15,12 +15,10 @@ What is on top of upstream Zed:
 Needed:
 
 - Rust through rustup: `rustup toolchain install` in the checkout installs `rust-toolchain.toml`'s.
-- [wasi-sdk 34](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-34), unpacked anywhere: the C compiler for SQLite, aws-lc and tree-sitter's grammars. It must be 34 or newer: rustc's wasip3 links with `--cooperative-threading`, which takes no C object built by an older LLVM. With `SDK` its folder (`wasi-sdk-34.0-arm64-macos`, `wasi-sdk-34.0-x86_64-linux`, …):
+- [wasi-sdk 34](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-34), unpacked anywhere. Zed uses the SDK's cooperative threads implementation for Rust's `std::thread` and the same sysroot for SQLite, aws-lc and tree-sitter's grammars. Source the build environment from the repository root in each build shell.
 
   ```sh
-  export CC_wasm32_wasip3="$SDK/bin/clang" CXX_wasm32_wasip3="$SDK/bin/clang++" AR_wasm32_wasip3="$SDK/bin/llvm-ar"
-  export WASI_SYSROOT="$SDK/share/wasi-sysroot"
-  export CFLAGS_wasm32_wasip3="--sysroot=$WASI_SYSROOT" CXXFLAGS_wasm32_wasip3="--sysroot=$WASI_SYSROOT"
+  WASI_SDK=/path/to/wasi-sdk-34.0-arm64-macos . ./waos/env.sh
   ```
 
 - `waos`, of the WaOS release the root `Cargo.toml` takes the SDK at:

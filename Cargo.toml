@@ -1058,6 +1058,10 @@ alacritty_terminal = { path = "waos/patched/alacritty_terminal" }
 tree-sitter = { path = "waos/patched/tree-sitter/lib" }
 
 [patch.crates-io]
+# WaOS port: WASI cannot duplicate the callback socket with TcpStream::try_clone.
+tiny_http = { git = "https://github.com/waos-dev/tiny_http", rev = "45d102b1fb24f45e546e8251ea0d027c3079aaf5" }
+# WaOS port: parking_lot_core 0.9.12 panics on WASI; enable WASI thread parking for coop threads.
+parking_lot_core = { git = "https://github.com/waos-dev/parking_lot", rev = "c76a050eb3372b1c1679984e4e60157b3982bdfb" }
 # WaOS port: smol's API without async-io's reactor on WASI, which has no backend there
 # (from the 10-16 experiment's `smol-without-reactor`).
 smol = { path = "waos/patched/smol" }

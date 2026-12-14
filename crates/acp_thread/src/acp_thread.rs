@@ -45,7 +45,7 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::fmt::{Formatter, Write};
 use std::ops::Range;
-use std::process::ExitStatus;
+use util::command::ExitStatus;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use std::{fmt::Display, mem, path::PathBuf, sync::Arc};

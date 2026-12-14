@@ -11935,8 +11935,19 @@ pub fn open_paths(
 
                 if let Some(window) = creation_window {
                     window
-                        .update(cx, |multi_workspace, _, cx| {
-                            if AgentSettings::get_global(cx).threads_sidebar.auto_open {
+                        .update(cx, |multi_workspace, _window, cx| {
+                            let allow_auto_open =
+                                AgentSettings::get_global(cx).threads_sidebar.auto_open && {
+                                    #[cfg(target_os = "wasi")]
+                                    {
+                                        _window.viewport_size().width >= gpui::px(768.)
+                                    }
+                                    #[cfg(not(target_os = "wasi"))]
+                                    {
+                                        true
+                                    }
+                                };
+                            if allow_auto_open {
                                 multi_workspace.open_sidebar(cx);
                             } else {
                                 // Opening the sidebar is also what pins the

@@ -461,7 +461,7 @@ impl ProfilePickerDelegate {
 
         let cancel_flag = AtomicBool::new(false);
 
-        self.foreground.block_on(match_strings(
+        let fut = match_strings(
             self.string_candidates.as_ref(),
             query,
             false,
@@ -469,7 +469,20 @@ impl ProfilePickerDelegate {
             100,
             &cancel_flag,
             self.background.clone(),
-        ))
+        );
+        #[cfg(not(target_os = "wasi"))]
+        {
+            self.foreground.block_on(fut)
+        }
+        // WaOS port: BackgroundExecutor::scoped awaits in place on wasm, so match_strings
+        // completes on the first poll without blocking.
+        #[cfg(target_os = "wasi")]
+        {
+            self.foreground
+                .block_with_timeout(std::time::Duration::ZERO, fut)
+                .ok()
+                .unwrap_or_default()
+        }
     }
 }
 

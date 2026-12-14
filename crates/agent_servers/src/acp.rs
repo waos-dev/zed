@@ -34,7 +34,8 @@ use gpui::{App, AppContext as _, AsyncApp, Entity, SharedString, Subscription, T
 use project::agent_server_store::{AgentServerCommand, AgentServerStore};
 use project::context_server_store::ContextServerConfiguration;
 use project::{AgentId, Project};
-use std::{cell::RefCell, path::PathBuf, process::ExitStatus, rc::Rc, sync::Arc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
+use util::command::ExitStatus;
 use task::SpawnInTerminal;
 use thiserror::Error;
 use util::ResultExt as _;

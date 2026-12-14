@@ -1287,7 +1287,7 @@ mod tests {
 mod machine_terminal {
     use super::*;
     use futures::AsyncReadExt as _;
-    use util::command::{Command, TerminalChild, TerminalSize};
+    use util::command::{Command, ExitStatus, TerminalChild, TerminalSize};
 
     pub(in super::super) struct AlacrittyPty(TerminalChild);
 
@@ -1377,13 +1377,26 @@ mod machine_terminal {
                 show(output, &term, &events_tx).await;
             }
             // The terminal's output ends with its command, as a PTY's does.
-            match status.await {
-                Ok(status) => {
-                    let event = PtyEvent::Event(TerminalBackendEvent::ChildExit(status), 0);
-                    events_tx.unbounded_send(event).ok();
+            let status = match status.await {
+                Ok(status) => status,
+                Err(error) => {
+                    log::warn!("the terminal's command did not run: {error}");
+                    // Display the diagnostic as text, even if it contains terminal escapes.
+                    {
+                        let mut term = term.lock();
+                        for character in format!("[{error}]").chars() {
+                            term.input(if character.is_control() { ' ' } else { character });
+                        }
+                        term.carriage_return();
+                        term.linefeed();
+                    }
+                    let wakeup = PtyEvent::Event(TerminalBackendEvent::Wakeup, 0);
+                    events_tx.unbounded_send(wakeup).ok();
+                    ExitStatus::from_code(127)
                 }
-                Err(error) => log::warn!("the terminal's command did not run: {error}"),
-            }
+            };
+            let event = PtyEvent::Event(TerminalBackendEvent::ChildExit(status), 0);
+            events_tx.unbounded_send(event).ok();
             term.lock().exit();
         });
         Ok(PtySender(pty.0))

@@ -84,21 +84,35 @@ pub fn get_system_shell() -> String {
 }
 
 pub fn get_default_system_shell() -> String {
-    if cfg!(windows) {
+    #[cfg(target_os = "wasi")]
+    {
+        wasdk::process::default_shell()
+    }
+
+    #[cfg(windows)]
+    {
         get_windows_system_shell()
-    } else {
+    }
+
+    #[cfg(not(any(windows, target_os = "wasi")))]
+    {
         "/bin/sh".to_string()
     }
 }
 
 /// Get the default system shell, preferring bash on Windows.
 pub fn get_default_system_shell_preferring_bash() -> String {
+    #[cfg(target_os = "wasi")]
+    {
+        wasdk::process::default_shell()
+    }
+
     #[cfg(windows)]
     {
         get_windows_bash().unwrap_or_else(|| get_windows_system_shell())
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "wasi")))]
     {
         "/bin/sh".to_string()
     }

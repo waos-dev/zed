@@ -1049,6 +1049,12 @@ impl Client {
             return Ok(());
         }
 
+        // WaOS supports HTTP sign-in, but the optional Cloud and Collab sockets
+        // require browser WebSocket bindings or a native Tokio runtime.
+        if cfg!(target_os = "wasi") {
+            return self.sign_in(try_provider, cx).await.map(drop);
+        }
+
         let (is_staff_tx, is_staff_rx) = oneshot::channel::<bool>();
         let mut is_staff_tx = Some(is_staff_tx);
         cx.update(|cx| {

@@ -7,14 +7,19 @@
 //! HTTP is blocked, so no sign-in, downloads or telemetry), extensions, collaboration, the agent
 //! and the crash handler.
 
+mod agent_settings_view;
+mod http;
+
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
+use agent_settings_view::AgentSettingsView;
+use agent_ui::{AgentDiffToolbar, AgentPanel, InlineAssistant};
 use anyhow::Context as _;
 use assets::Assets;
 use breadcrumbs::Breadcrumbs;
-use client::{Client, UserStore};
+use client::{Client, RefreshLlmTokenListener, UserStore};
 use git_ui::{
     branch_diff::BranchDiffToolbar,
     commit_view::CommitViewToolbar,
@@ -30,11 +35,13 @@ use gpui::{
     PathPromptOptions, Task, TaskExt as _, UpdateGlobal as _, WeakEntity, Window, WindowOptions,
     actions,
 };
-use http_client::{BlockedHttpClient, HttpClientWithUrl};
+use http::WaosHttpClient;
+use http_client::HttpClientWithUrl;
 use language::LanguageRegistry;
 use node_runtime::NodeRuntime;
 use outline_panel::OutlinePanel;
 use project_panel::ProjectPanel;
+use prompt_store::PromptBuilder;
 use rope::Rope;
 use search::project_search::ProjectSearchBar;
 use session::{AppSession, Session};
@@ -108,8 +115,9 @@ fn app_state(session: Session, cx: &mut App) -> Arc<AppState> {
             }
         });
     });
+    zed_credentials_provider::init_global(cx);
     let http = Arc::new(HttpClientWithUrl::new_url(
-        Arc::new(BlockedHttpClient::new()),
+        Arc::new(WaosHttpClient::new()),
         "https://zed.dev",
         None,
     ));
@@ -122,6 +130,10 @@ fn app_state(session: Session, cx: &mut App) -> Arc<AppState> {
     project::Project::init(&client, cx);
     client::init(&client, cx);
     let user_store = cx.new(|cx| UserStore::new(client.clone(), cx));
+    RefreshLlmTokenListener::register(client.clone(), user_store.clone(), cx);
+    language_models::init(user_store.clone(), client.clone(), cx);
+    web_search::init(cx);
+    project::AgentRegistryStore::init_global(cx, fs.clone(), client.http_client());
     let workspace_store = cx.new(|cx| WorkspaceStore::new(client.clone(), cx));
     let session = cx.new(|cx| AppSession::new(session, cx));
     let app_state = Arc::new(AppState {
@@ -150,7 +162,7 @@ fn highlight_with_the_theme(languages: &Arc<LanguageRegistry>, cx: &mut App) {
 fn init_workspace(app_state: Arc<AppState>, cx: &mut App) {
     editor::init(cx);
     diagnostics::init(cx);
-    workspace::init(app_state, cx);
+    workspace::init(app_state.clone(), cx);
     go_to_line::init(cx);
     file_finder::init(cx);
     tab_switcher::init(cx);
@@ -172,6 +184,15 @@ fn init_workspace(app_state: Arc<AppState>, cx: &mut App) {
     theme_selector::init(cx);
     command_palette::init(cx);
     git_ui::init(cx);
+    let prompt_builder = PromptBuilder::load(app_state.fs.clone(), false, cx);
+    agent_ui::init(
+        app_state.fs.clone(),
+        prompt_builder,
+        app_state.languages.clone(),
+        false,
+        false,
+        cx,
+    );
 
     cx.on_action(|_: &zed_actions::OpenSettings, cx| {
         with_active_or_new_workspace(cx, |_, window, cx| {
@@ -181,6 +202,35 @@ fn init_workspace(app_state: Arc<AppState>, cx: &mut App) {
                 window,
                 cx,
             );
+        });
+    });
+    cx.on_action(|_: &zed_actions::OpenSettingsPage, cx| {
+        with_active_or_new_workspace(cx, |workspace, window, cx| {
+            AgentSettingsView::open(workspace, window, cx);
+        });
+    });
+    cx.on_action(|action: &zed_actions::OpenSettingsAt, cx| {
+        let path = action.path.to_ascii_lowercase();
+        let is_ai_settings = path.contains("agent")
+            || path.contains("language_model")
+            || path.contains("llm")
+            || path.starts_with("ai");
+        with_active_or_new_workspace(cx, move |workspace, window, cx| {
+            if is_ai_settings {
+                AgentSettingsView::open(workspace, window, cx);
+            } else {
+                open_settings_file(
+                    paths::settings_file(),
+                    || settings::initial_user_settings_content().as_ref().into(),
+                    window,
+                    cx,
+                );
+            }
+        });
+    });
+    cx.on_action(|_: &zed_actions::agent::OpenSettings, cx| {
+        with_active_or_new_workspace(cx, |workspace, window, cx| {
+            AgentSettingsView::open(workspace, window, cx);
         });
     });
     cx.on_action(|_: &zed_actions::OpenSettingsFile, cx| {
@@ -240,6 +290,10 @@ fn init_workspace(app_state: Arc<AppState>, cx: &mut App) {
         workspace.set_panels_task(panels_task);
 
         workspace
+            .register_action(AgentPanel::toggle_focus)
+            .register_action(AgentPanel::focus)
+            .register_action(AgentPanel::toggle)
+            .register_action(InlineAssistant::inline_assist)
             .register_action(|workspace, action: &workspace::Open, window, cx| {
                 workspace::prompt_for_open_path_and_open(
                     workspace,
@@ -327,6 +381,8 @@ fn initialize_pane(
             toolbar.add_item(solo_diff_git_toolbar, window, cx);
             let commit_view_toolbar = cx.new(|_| CommitViewToolbar::new());
             toolbar.add_item(commit_view_toolbar, window, cx);
+            let agent_diff_toolbar = cx.new(AgentDiffToolbar::new);
+            toolbar.add_item(agent_diff_toolbar, window, cx);
         });
     });
 }
@@ -337,6 +393,7 @@ fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<a
         let outline_panel = OutlinePanel::load(workspace_handle.clone(), cx.clone());
         let terminal_panel = TerminalPanel::load(workspace_handle.clone(), cx.clone());
         let git_panel = GitPanel::load(workspace_handle.clone(), cx.clone());
+        let agent_panel = AgentPanel::load(workspace_handle.clone(), cx.clone());
 
         async fn add_panel_when_ready(
             panel_task: impl Future<Output = anyhow::Result<Entity<impl Panel>>> + 'static,
@@ -357,6 +414,7 @@ fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<a
             add_panel_when_ready(outline_panel, workspace_handle.clone(), cx.clone()),
             add_panel_when_ready(terminal_panel, workspace_handle.clone(), cx.clone()),
             add_panel_when_ready(git_panel, workspace_handle.clone(), cx.clone()),
+            add_panel_when_ready(agent_panel, workspace_handle.clone(), cx.clone()),
         );
 
         workspace_handle.update(cx, |workspace, cx| {
@@ -383,7 +441,10 @@ fn open_settings_file(
             })
             .await?;
         workspace
-            .update_in(cx, |_, window, cx| {
+            .update_in(cx, |workspace, window, cx| {
+                if window.viewport_size().width < gpui::px(768.) {
+                    workspace.close_all_docks(window, cx);
+                }
                 create_and_open_local_file(abs_path, window, cx, default_content)
             })?
             .await?;

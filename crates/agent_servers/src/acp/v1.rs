@@ -1828,7 +1828,7 @@ pub mod test_support {
             Arc<Mutex<Option<async_channel::Sender<acp::CreateElicitationResponse>>>>,
         auth_elicitation_completion: Arc<Mutex<Option<acp::CompleteElicitationNotification>>>,
         exit_status_sender:
-            Arc<std::sync::Mutex<Option<async_channel::Sender<std::process::ExitStatus>>>>,
+            Arc<std::sync::Mutex<Option<async_channel::Sender<util::command::ExitStatus>>>>,
     }
 
     impl FakeAcpAgentServer {
@@ -1852,7 +1852,7 @@ pub mod test_support {
                 .clone()
                 .expect("fake ACP server must be connected before simulating exit");
             sender
-                .try_send(std::process::ExitStatus::default())
+                .try_send(util::command::ExitStatus::default())
                 .expect("fake ACP server exit receiver should still be alive");
         }
 

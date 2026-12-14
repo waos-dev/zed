@@ -68,6 +68,7 @@ use client::UserStore;
 use cloud_api_types::Plan;
 use collections::HashMap;
 use editor::{Editor, MultiBuffer};
+#[cfg(not(target_os = "wasi"))]
 use extension_host::ExtensionStore;
 use feature_flags::{CreateThreadToolFeatureFlag, FeatureFlagAppExt as _};
 
@@ -83,7 +84,9 @@ use language::LanguageRegistry;
 use language_model::LanguageModelRegistry;
 use notifications::status_toast::StatusToast;
 use project::{Project, ProjectPath, Worktree};
-use settings::{NotifyWhenAgentWaiting, Settings, SettingsStore, update_settings_file};
+#[cfg(not(target_os = "wasi"))]
+use settings::NotifyWhenAgentWaiting;
+use settings::{Settings, SettingsStore, update_settings_file};
 
 use search::{BufferSearchBar, buffer_search::Deploy as DeployBufferSearch};
 use terminal::Event as TerminalEvent;
@@ -1492,6 +1495,7 @@ impl AgentPanel {
         });
 
         // Subscribe to extension events to sync agent servers when extensions change
+        #[cfg(not(target_os = "wasi"))]
         let extension_subscription = ExtensionStore::try_global(cx).map(|store| {
             cx.subscribe(&store, |this, _source, event, cx| match event {
                 extension_host::Event::ExtensionUninstalled(id) => {
@@ -1500,6 +1504,8 @@ impl AgentPanel {
                 _ => {}
             })
         });
+        #[cfg(target_os = "wasi")]
+        let extension_subscription = None;
 
         let connection_store = cx.new(|cx| AgentConnectionStore::new(project.clone(), cx));
         let _project_subscription =
@@ -2687,24 +2693,34 @@ impl AgentPanel {
         if self.terminal_status_visible(terminal_id, window, cx) {
             return;
         }
-        let settings = AgentSettings::get_global(cx);
-        match settings.notify_when_agent_waiting {
-            NotifyWhenAgentWaiting::PrimaryScreen => {
-                window.request_attention();
-                if let Some(primary) = cx.primary_display() {
-                    self.pop_up_terminal_notification(terminal_id, &title, primary, window, cx);
+        // WaOS port: suppress WindowKind::PopUp toast windows on WASI.
+        #[cfg(target_os = "wasi")]
+        {
+            let _ = title;
+            return;
+        }
+        #[cfg(not(target_os = "wasi"))]
+        {
+            let settings = AgentSettings::get_global(cx);
+            match settings.notify_when_agent_waiting {
+                NotifyWhenAgentWaiting::PrimaryScreen => {
+                    window.request_attention();
+                    if let Some(primary) = cx.primary_display() {
+                        self.pop_up_terminal_notification(terminal_id, &title, primary, window, cx);
+                    }
                 }
-            }
-            NotifyWhenAgentWaiting::AllScreens => {
-                window.request_attention();
-                for screen in cx.displays() {
-                    self.pop_up_terminal_notification(terminal_id, &title, screen, window, cx);
+                NotifyWhenAgentWaiting::AllScreens => {
+                    window.request_attention();
+                    for screen in cx.displays() {
+                        self.pop_up_terminal_notification(terminal_id, &title, screen, window, cx);
+                    }
                 }
+                NotifyWhenAgentWaiting::Never => {}
             }
-            NotifyWhenAgentWaiting::Never => {}
         }
     }
 
+    #[cfg(not(target_os = "wasi"))]
     fn pop_up_terminal_notification(
         &mut self,
         terminal_id: TerminalId,
@@ -2909,6 +2925,7 @@ impl AgentPanel {
         })
     }
 
+    #[cfg(not(target_os = "wasi"))]
     fn dismiss_terminal_pop_up_if_visible(
         &mut self,
         terminal_id: TerminalId,
@@ -4472,6 +4489,7 @@ impl AgentPanel {
         })
     }
 
+    #[cfg(not(target_os = "wasi"))]
     fn migrate_agent_server_from_extensions(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
         self.project.update(cx, |project, cx| {
             project.agent_server_store().update(cx, |store, cx| {

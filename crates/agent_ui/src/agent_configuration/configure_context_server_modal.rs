@@ -3,6 +3,7 @@ use collections::HashMap;
 use context_server::{ContextServerCommand, ContextServerId};
 use editor::{Editor, EditorElement, EditorStyle};
 
+#[cfg(not(target_os = "wasi"))]
 use extension_host::ExtensionStore;
 use gpui::{
     AsyncWindowContext, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, ScrollHandle,
@@ -378,12 +379,15 @@ fn resolve_context_server_extension(
         return Task::ready(None);
     };
 
-    let extension = ExtensionStore::global(cx)
+    #[cfg(not(target_os = "wasi"))]
+    let repository_url = ExtensionStore::global(cx)
         .read(cx)
         .installed_extensions()
         .iter()
         .find(|(_, entry)| entry.manifest.context_servers.contains_key(&id.0))
-        .map(|(id, entry)| (id.clone(), entry.manifest.clone()));
+        .and_then(|(_, entry)| entry.manifest.repository.clone().map(SharedString::from));
+    #[cfg(target_os = "wasi")]
+    let repository_url: Option<SharedString> = None;
     cx.spawn(async move |cx| {
         let installation = descriptor
             .configuration(worktree_store, cx)
@@ -394,8 +398,7 @@ fn resolve_context_server_extension(
 
         Some(ConfigurationTarget::Extension {
             id,
-            repository_url: extension
-                .and_then(|(_, manifest)| manifest.repository.clone().map(SharedString::from)),
+            repository_url,
             installation,
         })
     })

@@ -330,15 +330,31 @@ impl ModelMatcher {
     }
 
     pub fn fuzzy_search(&self, query: &str) -> Vec<ModelInfo> {
-        let mut matches = self.fg_executor.block_on(match_strings(
-            &self.candidates,
-            query,
-            false,
-            true,
-            100,
-            &Default::default(),
-            self.bg_executor.clone(),
-        ));
+        let mut matches = {
+            let cancel_flag = Default::default();
+            let fut = match_strings(
+                &self.candidates,
+                query,
+                false,
+                true,
+                100,
+                &cancel_flag,
+                self.bg_executor.clone(),
+            );
+            #[cfg(not(target_os = "wasi"))]
+            {
+                self.fg_executor.block_on(fut)
+            }
+            // WaOS port: BackgroundExecutor::scoped awaits in place on wasm, so match_strings
+            // completes on the first poll without blocking.
+            #[cfg(target_os = "wasi")]
+            {
+                self.fg_executor
+                    .block_with_timeout(std::time::Duration::ZERO, fut)
+                    .ok()
+                    .unwrap_or_default()
+            }
+        };
 
         let sorting_key = |mat: &StringMatch| {
             let candidate = &self.candidates[mat.candidate_id];

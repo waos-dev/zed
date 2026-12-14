@@ -8,6 +8,7 @@ use futures::FutureExt as _;
 use futures::future::Shared;
 
 use gpui::{App, AppContext, Entity, Global, ReadGlobal, SharedString, Task};
+#[cfg(not(target_os = "wasi"))]
 use heed::{
     Database, RoTxn,
     types::{SerdeBincode, SerdeJson, Str},
@@ -19,13 +20,17 @@ use serde::{Deserialize, Serialize};
 use std::{future::Future, path::PathBuf, sync::Arc};
 use strum::{EnumIter, IntoEnumIterator as _};
 use text::LineEnding;
+#[cfg(not(target_os = "wasi"))]
 use util::ResultExt;
 use uuid::Uuid;
 
 /// Init starts loading the PromptStore in the background and assigns
 /// a shared future to a global.
 pub fn init(cx: &mut App) {
+    #[cfg(not(target_os = "wasi"))]
     let db_path = paths::prompts_dir().join("prompts-library-db.0.mdb");
+    #[cfg(target_os = "wasi")]
+    let db_path = paths::prompts_dir().join("prompts-library.json");
     let prompt_store_task = PromptStore::new(db_path, cx);
     let prompt_store_entity_task = cx
         .spawn(async move |cx| {
@@ -155,9 +160,27 @@ impl std::fmt::Display for PromptId {
 }
 
 pub struct PromptStore {
+    #[cfg(not(target_os = "wasi"))]
     env: heed::Env,
     metadata_cache: RwLock<MetadataCache>,
+    #[cfg(not(target_os = "wasi"))]
     bodies: Database<SerdeJson<PromptId>, Str>,
+    #[cfg(target_os = "wasi")]
+    bodies: Arc<RwLock<HashMap<PromptId, String>>>,
+}
+
+#[cfg(target_os = "wasi")]
+#[derive(Default, Serialize, Deserialize)]
+struct FilePromptStoreData {
+    #[serde(default)]
+    entries: Vec<FilePromptEntry>,
+}
+
+#[cfg(target_os = "wasi")]
+#[derive(Serialize, Deserialize)]
+struct FilePromptEntry {
+    metadata: PromptMetadata,
+    body: String,
 }
 
 #[derive(Default)]
@@ -167,6 +190,7 @@ struct MetadataCache {
 }
 
 impl MetadataCache {
+    #[cfg(not(target_os = "wasi"))]
     fn from_db(
         db: Database<SerdeJson<PromptId>, SerdeJson<PromptMetadata>>,
         txn: &RoTxn,
@@ -186,17 +210,21 @@ impl MetadataCache {
             cache.metadata_by_id.insert(prompt_id, metadata);
         }
 
+        cache.insert_missing_builtins();
+        cache.sort();
+        Ok(cache)
+    }
+
+    fn insert_missing_builtins(&mut self) {
         // Insert all the built-in prompts that were not customized by the user
         for builtin in BuiltInPrompt::iter() {
             let builtin_id = PromptId::BuiltIn(builtin);
-            if !cache.metadata_by_id.contains_key(&builtin_id) {
+            if !self.metadata_by_id.contains_key(&builtin_id) {
                 let metadata = PromptMetadata::builtin(builtin);
-                cache.metadata.push(metadata.clone());
-                cache.metadata_by_id.insert(builtin_id, metadata);
+                self.metadata.push(metadata.clone());
+                self.metadata_by_id.insert(builtin_id, metadata);
             }
         }
-        cache.sort();
-        Ok(cache)
     }
 
     fn sort(&mut self) {
@@ -214,6 +242,7 @@ impl PromptStore {
         async move { store.await.map_err(|err| anyhow!(err)) }
     }
 
+    #[cfg(not(target_os = "wasi"))]
     pub fn new(db_path: PathBuf, cx: &App) -> Task<Result<Self>> {
         cx.background_spawn(async move {
             std::fs::create_dir_all(&db_path)?;
@@ -244,6 +273,52 @@ impl PromptStore {
         })
     }
 
+    /// WaOS port: JSON file-backed prompt store (LMDB / `heed` requires mmap not available on WASI).
+    #[cfg(target_os = "wasi")]
+    pub fn new(db_path: PathBuf, cx: &App) -> Task<Result<Self>> {
+        cx.background_spawn(async move {
+            if let Some(parent) = db_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+
+            let mut cache = MetadataCache::default();
+            let mut bodies = HashMap::default();
+
+            if db_path.is_file() {
+                match std::fs::read(&db_path)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|bytes| {
+                        serde_json::from_slice::<FilePromptStoreData>(&bytes)
+                            .map_err(anyhow::Error::from)
+                    }) {
+                    Ok(data) => {
+                        for entry in data.entries {
+                            let id = entry.metadata.id;
+                            cache.metadata.push(entry.metadata.clone());
+                            cache.metadata_by_id.insert(id, entry.metadata);
+                            bodies.insert(id, entry.body);
+                        }
+                    }
+                    Err(err) => {
+                        log::warn!(
+                            "Failed to read prompt store at {}: {err:#}; falling back to built-in prompts",
+                            db_path.display()
+                        );
+                    }
+                }
+            }
+
+            cache.insert_missing_builtins();
+            cache.sort();
+
+            Ok(PromptStore {
+                metadata_cache: RwLock::new(cache),
+                bodies: Arc::new(RwLock::new(bodies)),
+            })
+        })
+    }
+
+    #[cfg(not(target_os = "wasi"))]
     fn upgrade_dbs(
         env: &heed::Env,
         metadata_db: heed::Database<SerdeJson<PromptId>, SerdeJson<PromptMetadata>>,
@@ -303,6 +378,7 @@ impl PromptStore {
         Ok(())
     }
 
+    #[cfg(not(target_os = "wasi"))]
     pub fn load(&self, id: PromptId, cx: &App) -> Task<Result<String>> {
         let env = self.env.clone();
         let bodies = self.bodies;
@@ -323,15 +399,36 @@ impl PromptStore {
         })
     }
 
+    #[cfg(target_os = "wasi")]
+    pub fn load(&self, id: PromptId, cx: &App) -> Task<Result<String>> {
+        let bodies = self.bodies.clone();
+        cx.background_spawn(async move {
+            let mut prompt: String = match bodies.read().get(&id) {
+                Some(body) => body.clone(),
+                None => {
+                    if let Some(built_in) = id.as_built_in() {
+                        built_in.default_content().into()
+                    } else {
+                        anyhow::bail!("prompt not found")
+                    }
+                }
+            };
+            LineEnding::normalize(&mut prompt);
+            Ok(prompt)
+        })
+    }
+
     pub fn all_prompt_metadata(&self) -> Vec<PromptMetadata> {
         self.metadata_cache.read().metadata.clone()
     }
 }
 
 /// Deprecated: Legacy V1 prompt ID format, used only for migrating data from old databases. Use `PromptId` instead.
+#[cfg(not(target_os = "wasi"))]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Hash)]
 struct PromptIdV1(Uuid);
 
+#[cfg(not(target_os = "wasi"))]
 impl From<UserPromptId> for PromptIdV1 {
     fn from(id: UserPromptId) -> Self {
         PromptIdV1(id.0)
@@ -339,6 +436,7 @@ impl From<UserPromptId> for PromptIdV1 {
 }
 
 /// Deprecated: Legacy V1 prompt metadata format, used only for migrating data from old databases. Use `PromptMetadata` instead.
+#[cfg(not(target_os = "wasi"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct PromptMetadataV1 {
     id: PromptIdV1,

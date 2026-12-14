@@ -16,11 +16,9 @@ use sqlez::{
     connection::Connection,
     statement::Statement,
 };
-use std::{
-    io::{BufWriter, ErrorKind, Write as _},
-    path::PathBuf,
-    sync::Arc,
-};
+#[cfg(not(target_os = "wasi"))]
+use std::io::{BufWriter, Write as _};
+use std::{io::ErrorKind, path::PathBuf, sync::Arc};
 use ui::{App, SharedString};
 use util::{ResultExt, path_list::PathList};
 use zed_env_vars::ZED_STATELESS;
@@ -177,15 +175,25 @@ impl SharedThread {
     }
 
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        const COMPRESSION_LEVEL: i32 = 3;
         let json = serde_json::to_vec(self)?;
-        let compressed = zstd::encode_all(json.as_slice(), COMPRESSION_LEVEL)?;
-        Ok(compressed)
+        #[cfg(not(target_os = "wasi"))]
+        {
+            const COMPRESSION_LEVEL: i32 = 3;
+            let compressed = zstd::encode_all(json.as_slice(), COMPRESSION_LEVEL)?;
+            Ok(compressed)
+        }
+        #[cfg(target_os = "wasi")]
+        Ok(json)
     }
 
     pub fn from_bytes(data: &[u8]) -> Result<Self> {
-        let decompressed = zstd::decode_all(data)?;
-        Ok(serde_json::from_slice(&decompressed)?)
+        #[cfg(not(target_os = "wasi"))]
+        {
+            let decompressed = zstd::decode_all(data)?;
+            Ok(serde_json::from_slice(&decompressed)?)
+        }
+        #[cfg(target_os = "wasi")]
+        Ok(serde_json::from_slice(data)?)
     }
 }
 
@@ -523,6 +531,7 @@ impl ThreadsDatabase {
         thread: DbThread,
         folder_paths: &PathList,
     ) -> Result<()> {
+        #[cfg(not(target_os = "wasi"))]
         const COMPRESSION_LEVEL: i32 = 3;
 
         #[derive(Serialize)]
@@ -548,24 +557,32 @@ impl ThreadsDatabase {
                     Some(serialized_folder_paths.order),
                 )
             };
-        let mut encoder = zstd::stream::Encoder::new(Vec::new(), COMPRESSION_LEVEL)?;
-        {
-            let mut writer = BufWriter::new(&mut encoder);
-            serde_json::to_writer(
-                &mut writer,
-                &SerializedThread {
-                    thread,
-                    version: DbThread::VERSION,
-                },
-            )?;
-            writer.flush()?;
-        }
-        let compressed = encoder.finish()?;
+        #[cfg(not(target_os = "wasi"))]
+        let (data_type, data) = {
+            let mut encoder = zstd::stream::Encoder::new(Vec::new(), COMPRESSION_LEVEL)?;
+            {
+                let mut writer = BufWriter::new(&mut encoder);
+                serde_json::to_writer(
+                    &mut writer,
+                    &SerializedThread {
+                        thread,
+                        version: DbThread::VERSION,
+                    },
+                )?;
+                writer.flush()?;
+            }
+            (DataType::Zstd, encoder.finish()?)
+        };
+        #[cfg(target_os = "wasi")]
+        let (data_type, data) = (
+            DataType::Json,
+            serde_json::to_vec(&SerializedThread {
+                thread,
+                version: DbThread::VERSION,
+            })?,
+        );
 
         let connection = connection.lock();
-
-        let data_type = DataType::Zstd;
-        let data = compressed;
 
         // Use the thread's updated_at as created_at for new threads.
         // This ensures the creation time reflects when the thread was conceptually
@@ -709,9 +726,14 @@ impl ThreadsDatabase {
 
     fn deserialize_thread(data_type: DataType, data: Vec<u8>) -> Result<DbThread> {
         let json_data = match data_type {
+            #[cfg(not(target_os = "wasi"))]
             DataType::Zstd => {
                 let decompressed = zstd::decode_all(&data[..])?;
                 String::from_utf8(decompressed)?
+            }
+            #[cfg(target_os = "wasi")]
+            DataType::Zstd => {
+                anyhow::bail!("zstd-compressed threads are not supported on WASI")
             }
             DataType::Json => String::from_utf8(data)?,
         };

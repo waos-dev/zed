@@ -26,12 +26,14 @@ use editor::{
 use file_icons::FileIcons;
 use fs::Fs;
 use futures::FutureExt as _;
+#[cfg(not(target_os = "wasi"))]
+use gpui::PlatformDisplay;
 use gpui::{
     Action, Animation, AnimationExt, App, ClickEvent, ClipboardItem, CursorStyle, ElementId, Empty,
     Entity, EventEmitter, FocusHandle, Focusable, Hsla, ListOffset, ListState, ObjectFit,
-    PlatformDisplay, ScrollHandle, SharedString, StyledText, Subscription, Task, TextRun,
-    TextStyle, WeakEntity, Window, WindowHandle, div, ease_in_out, img, linear_color_stop,
-    linear_gradient, list, pulsating_between,
+    ScrollHandle, SharedString, StyledText, Subscription, Task, TextRun, TextStyle, WeakEntity,
+    Window, WindowHandle, div, ease_in_out, img, linear_color_stop, linear_gradient, list,
+    pulsating_between,
 };
 use language::{Buffer, Language};
 use language_model::{
@@ -50,7 +52,9 @@ use crate::message_editor::SessionCapabilities;
 use crate::{AgentThreadSource, DEFAULT_THREAD_TITLE, resolve_agent_image};
 use lru::LruCache;
 use rope::Point;
-use settings::{NotifyWhenAgentWaiting, Settings as _, SettingsStore};
+#[cfg(not(target_os = "wasi"))]
+use settings::NotifyWhenAgentWaiting;
+use settings::{Settings as _, SettingsStore};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -91,9 +95,13 @@ use crate::message_editor::{InputAttempt, MessageEditor, MessageEditorEvent};
 use crate::profile_selector::{ProfileProvider, ProfileSelector};
 
 use crate::thread_metadata_store::{ThreadId, ThreadMetadataStore};
-use crate::ui::{AgentNotification, AgentNotificationEvent};
+#[cfg(not(target_os = "wasi"))]
+use crate::ui::AgentNotificationEvent;
+use crate::ui::AgentNotification;
+#[cfg(not(target_os = "wasi"))]
+use crate::AgentPanelEvent;
 use crate::{
-    Agent, AgentDiffPane, AgentInitialContent, AgentPanel, AgentPanelEvent, AllowAlways, AllowOnce,
+    Agent, AgentDiffPane, AgentInitialContent, AgentPanel, AllowAlways, AllowOnce,
     AuthorizeToolCall, ClearMessageQueue, CycleFavoriteModels, CycleModeSelector,
     CycleThinkingEffort, EditFirstQueuedMessage, ExpandMessageEditor, Follow, KeepAll, NewThread,
     OpenAddContextMenu, OpenAgentDiff, RejectAll, RejectOnce, RemoveFirstQueuedMessage,
@@ -3501,6 +3509,23 @@ impl ConversationView {
             .clone()
             .unwrap_or_else(|| self.agent.agent_id().0);
 
+        // WaOS port: suppress WindowKind::PopUp toast windows on WASI.
+        #[cfg(target_os = "wasi")]
+        {
+            let _ = (
+                settings,
+                icon,
+                caption,
+                title,
+                root_thread_id,
+                root_work_dirs,
+                root_title,
+                window,
+            );
+            return;
+        }
+
+        #[cfg(not(target_os = "wasi"))]
         match settings.notify_when_agent_waiting {
             NotifyWhenAgentWaiting::PrimaryScreen => {
                 window.request_attention();
@@ -3541,6 +3566,7 @@ impl ConversationView {
         }
     }
 
+    #[cfg(not(target_os = "wasi"))]
     fn pop_up(
         &mut self,
         icon: IconName,

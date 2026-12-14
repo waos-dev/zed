@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use ::settings::{Settings, SettingsStore};
 use client::{Client, UserStore};
-use collections::{HashMap, HashSet};
+use collections::HashMap;
+#[cfg(not(target_os = "wasi"))]
+use collections::HashSet;
 use credentials_provider::CredentialsProvider;
 use gpui::{App, Context, Entity};
 use language_model::{LanguageModelProviderId, LanguageModelRegistry};
@@ -16,6 +18,7 @@ pub use crate::extension::init_proxy as init_extension_proxy;
 
 use crate::provider::anthropic::AnthropicLanguageModelProvider;
 use crate::provider::anthropic_compatible::AnthropicCompatibleLanguageModelProvider;
+#[cfg(not(target_os = "wasi"))]
 use crate::provider::bedrock::BedrockLanguageModelProvider;
 use crate::provider::cloud::CloudLanguageModelProvider;
 use crate::provider::copilot_chat::CopilotChatLanguageModelProvider;
@@ -49,6 +52,7 @@ pub fn init(user_store: Entity<UserStore>, client: Arc<Client>, cx: &mut App) {
     });
 
     // Subscribe to extension store events to track LLM extension installations
+    #[cfg(not(target_os = "wasi"))]
     if let Some(extension_store) = extension_host::ExtensionStore::try_global(cx) {
         cx.subscribe(&extension_store, {
             let registry = registry.downgrade();
@@ -304,6 +308,7 @@ fn register_language_model_providers(
         ),
         cx,
     );
+    #[cfg(not(target_os = "wasi"))]
     registry.register_provider(
         Arc::new(BedrockLanguageModelProvider::new(
             client.http_client(),

@@ -189,12 +189,16 @@ pub fn state_dir() -> &'static PathBuf {
                 dirs::state_dir().expect("failed to determine XDG_STATE_HOME directory")
             }
             .join(APP_NAME_LOWERCASE);
-        } else {
-            // Windows
+        }
+
+        if cfg!(target_os = "windows") {
             return dirs::data_local_dir()
                 .expect("failed to determine LocalAppData directory")
                 .join(APP_NAME);
         }
+
+        // WaOS port: WASI fallback under Zed's own state directory.
+        zeds_home().join(".local").join("state").join(APP_NAME_LOWERCASE)
     })
 }
 

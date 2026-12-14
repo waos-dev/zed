@@ -78,6 +78,8 @@ uuid.workspace = true
 watch.workspace = true
 web_search.workspace = true
 zed_env_vars.workspace = true
+
+[target.'cfg(not(target_os = "wasi"))'.dependencies]
 zstd.workspace = true
 
 # Used only on Windows to resolve the running release channel/version so the WSL

@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap as StdHashMap,
     path::PathBuf,
-    process::ExitStatus,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -19,6 +18,7 @@ use std::{
     time::Instant,
 };
 use task::Shell;
+use util::command::ExitStatus;
 use util::get_default_system_shell_preferring_bash;
 
 /// Request to run a terminal command inside an OS-level sandbox.
@@ -980,9 +980,10 @@ pub async fn create_terminal_entity(
         })
         .unwrap_or_else(|| Shell::Program(get_default_system_shell_preferring_bash()));
     let is_windows = project.read_with(cx, |project, cx| project.path_style(cx).is_windows());
-    let (task_command, task_args) = task::ShellBuilder::new(&shell, is_windows)
-        .redirect_stdin_to_dev_null()
-        .build(Some(command.clone()), &args);
+    let shell_builder = task::ShellBuilder::new(&shell, is_windows);
+    #[cfg(not(target_os = "wasi"))]
+    let shell_builder = shell_builder.redirect_stdin_to_dev_null();
+    let (task_command, task_args) = shell_builder.build(Some(command.clone()), &args);
 
     project
         .update(cx, |project, cx| {

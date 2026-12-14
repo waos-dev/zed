@@ -2,12 +2,15 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
+#[cfg(not(target_os = "wasi"))]
+use std::sync::LazyLock;
 
 use anyhow::Result;
 use credentials_provider::CredentialsProvider;
 use futures::FutureExt as _;
 use gpui::{App, AsyncApp, Global};
+#[cfg(not(target_os = "wasi"))]
 use release_channel::ReleaseChannel;
 
 /// An environment variable whose presence indicates that the system keychain
@@ -19,6 +22,7 @@ use release_channel::ReleaseChannel;
 ///
 /// Only works in development. Setting this environment variable in other
 /// release channels is a no-op.
+#[cfg(not(target_os = "wasi"))]
 static ZED_DEVELOPMENT_USE_KEYCHAIN: LazyLock<bool> = LazyLock::new(|| {
     std::env::var("ZED_DEVELOPMENT_USE_KEYCHAIN").is_ok_and(|value| !value.is_empty())
 });
@@ -42,6 +46,12 @@ pub fn global(cx: &App) -> Arc<dyn CredentialsProvider> {
         .unwrap_or_else(|| new(cx))
 }
 
+#[cfg(target_os = "wasi")]
+fn new(_cx: &App) -> Arc<dyn CredentialsProvider> {
+    Arc::new(WasiFileCredentialsProvider::new())
+}
+
+#[cfg(not(target_os = "wasi"))]
 fn new(cx: &App) -> Arc<dyn CredentialsProvider> {
     let use_development_provider = match ReleaseChannel::try_global(cx) {
         Some(ReleaseChannel::Dev) => {
@@ -65,9 +75,89 @@ fn new(cx: &App) -> Arc<dyn CredentialsProvider> {
     }
 }
 
+/// WaOS port: file-backed credentials provider persisting to `paths::config_dir()/credentials.json`
+/// in both dev and release builds, since WASI has no OS keychain.
+#[cfg(target_os = "wasi")]
+struct WasiFileCredentialsProvider {
+    path: PathBuf,
+}
+
+#[cfg(target_os = "wasi")]
+impl WasiFileCredentialsProvider {
+    fn new() -> Self {
+        let path = paths::config_dir().join("credentials.json");
+        Self { path }
+    }
+
+    fn load_credentials(&self) -> Result<HashMap<String, (String, Vec<u8>)>> {
+        let json = std::fs::read(&self.path)?;
+        let credentials: HashMap<String, (String, Vec<u8>)> = serde_json::from_slice(&json)?;
+        Ok(credentials)
+    }
+
+    fn save_credentials(&self, credentials: &HashMap<String, (String, Vec<u8>)>) -> Result<()> {
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let json = serde_json::to_string_pretty(credentials)?;
+        std::fs::write(&self.path, json)?;
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "wasi")]
+impl CredentialsProvider for WasiFileCredentialsProvider {
+    fn read_credentials<'a>(
+        &'a self,
+        url: &'a str,
+        _cx: &'a AsyncApp,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<(String, Vec<u8>)>>> + 'a>> {
+        async move {
+            Ok(self
+                .load_credentials()
+                .unwrap_or_default()
+                .get(url)
+                .cloned())
+        }
+        .boxed_local()
+    }
+
+    fn write_credentials<'a>(
+        &'a self,
+        url: &'a str,
+        username: &'a str,
+        password: &'a [u8],
+        _cx: &'a AsyncApp,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
+        async move {
+            let mut credentials = self.load_credentials().unwrap_or_default();
+            credentials.insert(url.to_string(), (username.to_string(), password.to_vec()));
+            self.save_credentials(&credentials)
+        }
+        .boxed_local()
+    }
+
+    fn delete_credentials<'a>(
+        &'a self,
+        url: &'a str,
+        _cx: &'a AsyncApp,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
+        async move {
+            let mut credentials = self.load_credentials().unwrap_or_default();
+            if credentials.remove(url).is_some() {
+                self.save_credentials(&credentials)?;
+            }
+            Ok(())
+        }
+        .boxed_local()
+    }
+}
+
 /// A credentials provider that stores credentials in the system keychain.
+#[cfg(not(target_os = "wasi"))]
 struct KeychainCredentialsProvider;
 
+#[cfg(not(target_os = "wasi"))]
 impl CredentialsProvider for KeychainCredentialsProvider {
     fn read_credentials<'a>(
         &'a self,
@@ -122,10 +212,12 @@ impl CredentialsProvider for KeychainCredentialsProvider {
 ///
 /// Its existence is purely to work around the annoyance of having to constantly
 /// re-allow access to the system keychain when developing Zed.
+#[cfg(not(target_os = "wasi"))]
 struct DevelopmentCredentialsProvider {
     path: PathBuf,
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl DevelopmentCredentialsProvider {
     fn new() -> Self {
         let path = paths::config_dir().join("development_credentials");
@@ -148,6 +240,7 @@ impl DevelopmentCredentialsProvider {
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl CredentialsProvider for DevelopmentCredentialsProvider {
     fn read_credentials<'a>(
         &'a self,
