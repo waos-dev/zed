@@ -1011,10 +1011,10 @@ webrtc-sys = "0.3.23"
 # It lacks the Vulkan surface-drop fix (wgpu#10230) and WebGL resize fix (wgpu#10348) of the git revision used before.
 wgpu = { version = "30.0.1", default-features = false }
 which = "8"
-# WaOS4 port: local WaOS4 SDK crates.
-wasdk = { path = "../waos/sdk/wasdk" }
-wasdk-wgpu = { path = "../waos/sdk/wasdk-wgpu" }
-wasdk-adapter-gpui = { path = "../waos/sdk/wasdk-adapter-gpui" }
+# WaOS4 port: WaOS4 SDK crates (override locally with `--config 'patch."https://github.com/waos-dev/waos".wasdk.path="../waos/sdk/wasdk"'`).
+wasdk = { git = "https://github.com/waos-dev/waos", rev = "776647e824f286b7f7fb3680abac82260f6946fc" }
+wasdk-wgpu = { git = "https://github.com/waos-dev/waos", rev = "776647e824f286b7f7fb3680abac82260f6946fc" }
+wasdk-adapter-gpui = { git = "https://github.com/waos-dev/waos", rev = "776647e824f286b7f7fb3680abac82260f6946fc" }
 windows-core = "0.62"
 windows-registry = "0.6.0"
 xkbcommon = { version = "0.8", default-features = false }

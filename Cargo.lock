@@ -19833,6 +19833,7 @@ dependencies = [
 [[package]]
 name = "wasdk"
 version = "0.1.0"
+source = "git+https://github.com/waos-dev/waos?rev=776647e824f286b7f7fb3680abac82260f6946fc#776647e824f286b7f7fb3680abac82260f6946fc"
 dependencies = [
  "futures 0.3.34",
  "raw-window-handle",
@@ -19843,6 +19844,7 @@ dependencies = [
 [[package]]
 name = "wasdk-adapter-gpui"
 version = "0.1.0"
+source = "git+https://github.com/waos-dev/waos?rev=776647e824f286b7f7fb3680abac82260f6946fc#776647e824f286b7f7fb3680abac82260f6946fc"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -19859,6 +19861,7 @@ dependencies = [
 [[package]]
 name = "wasdk-macros"
 version = "0.1.0"
+source = "git+https://github.com/waos-dev/waos?rev=776647e824f286b7f7fb3680abac82260f6946fc#776647e824f286b7f7fb3680abac82260f6946fc"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -19868,6 +19871,7 @@ dependencies = [
 [[package]]
 name = "wasdk-wgpu"
 version = "0.1.0"
+source = "git+https://github.com/waos-dev/waos?rev=776647e824f286b7f7fb3680abac82260f6946fc#776647e824f286b7f7fb3680abac82260f6946fc"
 dependencies = [
  "js-sys",
  "wasdk",

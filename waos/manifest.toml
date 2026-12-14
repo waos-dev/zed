@@ -1,0 +1,14 @@
+id = "waos.app/zed"
+name = "Zed"
+version = "0.2.4"
+description = "GPU-accelerated code editor with native IME, file watching, and integrated terminal."
+homepage = "https://zed.dev"
+repository = "https://github.com/waos-dev/zed"
+license = "GPL-3.0 / Apache-2.0"
+icon = "assets/icon.png"
+default = "main"
+dependencies = ["waos.app/brush", "waos.app/coreutils"]
+
+[components.main]
+entry = "bin/zed.wasm"
+presentation = "window"
