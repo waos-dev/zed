@@ -1,6 +1,6 @@
 id = "waos.app/zed"
 name = "Zed"
-version = "0.2.4"
+version = "0.2.5"
 description = "GPU-accelerated code editor with native IME, file watching, and integrated terminal."
 homepage = "https://zed.dev"
 repository = "https://github.com/waos-dev/zed"

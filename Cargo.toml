@@ -1012,9 +1012,9 @@ webrtc-sys = "0.3.23"
 wgpu = { version = "30.0.1", default-features = false }
 which = "8"
 # WaOS4 port: WaOS4 SDK crates (override locally with `--config 'patch."https://github.com/waos-dev/waos".wasdk.path="../waos/sdk/wasdk"'`).
-wasdk = { git = "https://github.com/waos-dev/waos", rev = "776647e824f286b7f7fb3680abac82260f6946fc" }
-wasdk-wgpu = { git = "https://github.com/waos-dev/waos", rev = "776647e824f286b7f7fb3680abac82260f6946fc" }
-wasdk-adapter-gpui = { git = "https://github.com/waos-dev/waos", rev = "776647e824f286b7f7fb3680abac82260f6946fc" }
+wasdk = { git = "https://github.com/waos-dev/waos", rev = "a0a4ba1207cd8597aa473082eeb55aec5f509c2f" }
+wasdk-wgpu = { git = "https://github.com/waos-dev/waos", rev = "a0a4ba1207cd8597aa473082eeb55aec5f509c2f" }
+wasdk-adapter-gpui = { git = "https://github.com/waos-dev/waos", rev = "a0a4ba1207cd8597aa473082eeb55aec5f509c2f" }
 windows-core = "0.62"
 windows-registry = "0.6.0"
 xkbcommon = { version = "0.8", default-features = false }
