@@ -10098,6 +10098,7 @@ impl Element for EditorElement {
                 ElementInputHandler::new(bounds, self.editor.clone()),
                 cx,
             );
+            window.register_text_input_hitbox(&focus_handle, &layout.position_map.text_hitbox);
             self.register_actions(window, cx);
             self.register_key_listeners(window, cx, layout);
         }

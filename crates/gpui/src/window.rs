@@ -1059,6 +1059,7 @@ pub(crate) struct Frame {
     pub(crate) window_control_hitboxes: Vec<(WindowControlArea, Hitbox)>,
     pub(crate) deferred_draws: Vec<DeferredDraw>,
     pub(crate) input_handlers: Vec<Option<PlatformInputHandler>>,
+    pub(crate) text_input_hitboxes: Vec<(FocusId, HitboxId)>,
     pub(crate) tooltip_requests: Vec<Option<TooltipRequest>>,
     pub(crate) cursor_styles: Vec<CursorStyleRequest>,
     #[cfg(any(test, feature = "test-support"))]
@@ -1089,6 +1090,7 @@ pub(crate) struct PaintIndex {
     debug_bounds_index: usize,
     mouse_listeners_index: usize,
     input_handlers_index: usize,
+    text_input_hitboxes_index: usize,
     cursor_styles_index: usize,
     accessed_element_states_index: usize,
     tab_handle_index: usize,
@@ -1115,6 +1117,7 @@ impl Frame {
             window_control_hitboxes: Vec::new(),
             deferred_draws: Vec::new(),
             input_handlers: Vec::new(),
+            text_input_hitboxes: Vec::new(),
             tooltip_requests: Vec::new(),
             cursor_styles: Vec::new(),
 
@@ -1139,6 +1142,7 @@ impl Frame {
         self.dispatch_tree.clear();
         self.scene.clear();
         self.input_handlers.clear();
+        self.text_input_hitboxes.clear();
         self.tooltip_requests.clear();
         self.cursor_styles.clear();
         self.hitboxes.clear();
@@ -4425,6 +4429,7 @@ impl Window {
             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
             input_handlers_index: self.next_frame.input_handlers.len(),
+            text_input_hitboxes_index: self.next_frame.text_input_hitboxes.len(),
             cursor_styles_index: self.next_frame.cursor_styles.len(),
             accessed_element_states_index: self.next_frame.accessed_element_states.len(),
             tab_handle_index: self.next_frame.tab_stops.paint_index(),
@@ -4452,6 +4457,12 @@ impl Window {
                 [range.start.input_handlers_index..range.end.input_handlers_index]
                 .iter_mut()
                 .map(|handler| handler.take()),
+        );
+        self.next_frame.text_input_hitboxes.extend(
+            self.rendered_frame.text_input_hitboxes
+                [range.start.text_input_hitboxes_index..range.end.text_input_hitboxes_index]
+                .iter()
+                .copied(),
         );
         self.next_frame.mouse_listeners.extend(
             self.rendered_frame.mouse_listeners
@@ -5844,6 +5855,19 @@ impl Window {
         }
     }
 
+    /// Associates `hitbox` with a text-input [`FocusHandle`] for the current frame so tapping
+    /// inside the editable region summons or reopens the virtual keyboard once `focus_handle`
+    /// is focused and accepts text input.
+    ///
+    /// Call during paint alongside [`Self::handle_input`], even when `focus_handle` is not
+    /// currently focused.
+    pub fn register_text_input_hitbox(&mut self, focus_handle: &FocusHandle, hitbox: &Hitbox) {
+        self.invalidator.debug_assert_paint();
+        self.next_frame
+            .text_input_hitboxes
+            .push((focus_handle.id, hitbox.id));
+    }
+
     /// Notifies native text services that the focused component's text changed.
     ///
     /// Text components should call this after application-driven edits, in addition
@@ -6291,8 +6315,12 @@ impl Window {
             self.long_press_capture = None;
         }
         let mut tapped = false;
+        let mut tapped_text_input = None;
         for gesture in recognized_gestures {
-            tapped |= matches!(gesture, RecognizedTouchGesture::Tap { .. });
+            if let RecognizedTouchGesture::Tap { ref up, .. } = gesture {
+                tapped = true;
+                tapped_text_input = self.text_input_at(up.position);
+            }
             self.dispatch_recognized_touch_gesture(gesture, cx);
         }
         if event.phase == crate::TouchPhase::Started {
@@ -6308,9 +6336,29 @@ impl Window {
         if tapped && self.invalidator.is_dirty() {
             self.draw(cx).clear(cx);
         }
+        if let Some(target_focus) = tapped_text_input
+            && self.focused_text_input == Some(target_focus)
+        {
+            self.request_virtual_keyboard();
+        }
         if self.touch_gestures.has_momentum() {
             self.schedule_touch_momentum_tick();
         }
+    }
+
+    /// Returns the topmost registered text-input [`FocusId`] hit at `position` in the rendered
+    /// frame, respecting z-order, content masks, and mouse-blocking occlusion.
+    fn text_input_at(&self, position: Point<Pixels>) -> Option<FocusId> {
+        let hit_test = self.rendered_frame.hit_test(position);
+        hit_test.ids.iter().find_map(|hitbox_id| {
+            self.rendered_frame
+                .text_input_hitboxes
+                .iter()
+                .rev()
+                .find_map(|&(focus_id, registered_id)| {
+                    (registered_id == *hitbox_id).then_some(focus_id)
+                })
+        })
     }
 
     fn dispatch_recognized_touch_gesture(&mut self, gesture: RecognizedTouchGesture, cx: &mut App) {
@@ -8952,6 +9000,224 @@ mod tests {
                 assert_eq!(window.insets(), crate::WindowInsets::default());
             })
             .unwrap();
+    }
+
+    #[gpui::test]
+    fn touch_tap_on_registered_text_input_hitbox_requests_virtual_keyboard(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::{
+            Bounds, Context, ElementInputHandler, EntityInputHandler, FocusHandle, HitboxBehavior,
+            InteractiveElement, IntoElement, ParentElement, PlatformInput, Render, Styled,
+            TouchEvent, TouchId, TouchPhase, UTF16Selection, Window, canvas, div,
+        };
+        use std::ops::Range;
+
+        struct EditableView {
+            focus: FocusHandle,
+            accepts: bool,
+            occluded: bool,
+        }
+
+        impl EntityInputHandler for EditableView {
+            fn accepts_text_input(&self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
+                self.accepts
+            }
+            fn text_for_range(
+                &mut self,
+                _: Range<usize>,
+                _: &mut Option<Range<usize>>,
+                _: &mut Window,
+                _: &mut Context<Self>,
+            ) -> Option<String> {
+                None
+            }
+            fn selected_text_range(
+                &mut self,
+                _: bool,
+                _: &mut Window,
+                _: &mut Context<Self>,
+            ) -> Option<UTF16Selection> {
+                None
+            }
+            fn marked_text_range(
+                &self,
+                _: &mut Window,
+                _: &mut Context<Self>,
+            ) -> Option<Range<usize>> {
+                None
+            }
+            fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+            fn replace_text_in_range(
+                &mut self,
+                _: Option<Range<usize>>,
+                _: &str,
+                _: &mut Window,
+                _: &mut Context<Self>,
+            ) {
+            }
+            fn replace_and_mark_text_in_range(
+                &mut self,
+                _: Option<Range<usize>>,
+                _: &str,
+                _: Option<Range<usize>>,
+                _: &mut Window,
+                _: &mut Context<Self>,
+            ) {
+            }
+            fn bounds_for_range(
+                &mut self,
+                _: Range<usize>,
+                _: Bounds<Pixels>,
+                _: &mut Window,
+                _: &mut Context<Self>,
+            ) -> Option<Bounds<Pixels>> {
+                None
+            }
+            fn character_index_for_point(
+                &mut self,
+                _: Point<Pixels>,
+                _: &mut Window,
+                _: &mut Context<Self>,
+            ) -> Option<usize> {
+                None
+            }
+        }
+
+        impl Render for EditableView {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let entity = cx.entity();
+                let focus = self.focus.clone();
+                let mut root = div().size_full().track_focus(&self.focus).child(
+                    canvas(
+                        move |bounds, window, _| {
+                            window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                        },
+                        move |bounds, hitbox, window, cx| {
+                            window.handle_input(
+                                &focus,
+                                ElementInputHandler::new(bounds, entity),
+                                cx,
+                            );
+                            window.register_text_input_hitbox(&focus, &hitbox);
+                        },
+                    )
+                    .size_full(),
+                );
+                if self.occluded {
+                    root = root.child(div().absolute().inset_0().occlude());
+                }
+                root
+            }
+        }
+
+        let window = cx.add_window(|_, cx| EditableView {
+            focus: cx.focus_handle(),
+            accepts: true,
+            occluded: false,
+        });
+        let mut platform_window = cx.test_window(window.into());
+        platform_window.simulate_resize(size(px(400.), px(400.)));
+
+        // Focus the view and draw once.
+        window
+            .update(cx, |view, window, cx| {
+                window.focus(&view.focus, cx);
+            })
+            .unwrap();
+        platform_window.simulate_frame_request(RequestFrameOptions::default());
+        assert_eq!(platform_window.virtual_keyboard_requests(), 0);
+
+        let send_touch = |pw: &mut TestWindow, id: u64, phase: TouchPhase, position| {
+            pw.simulate_input(PlatformInput::Touch(TouchEvent {
+                id: TouchId(id),
+                phase,
+                position,
+                predicted_position: None,
+                force: None,
+            }));
+        };
+
+        // Tap inside the focused editable hitbox -> requests virtual keyboard (reopen after dismiss).
+        send_touch(
+            &mut platform_window,
+            1,
+            TouchPhase::Started,
+            point(px(50.), px(50.)),
+        );
+        send_touch(
+            &mut platform_window,
+            1,
+            TouchPhase::Ended,
+            point(px(50.), px(50.)),
+        );
+        assert_eq!(platform_window.virtual_keyboard_requests(), 1);
+
+        // Dragging past touch slop (scroll) must NOT request virtual keyboard.
+        send_touch(
+            &mut platform_window,
+            2,
+            TouchPhase::Started,
+            point(px(50.), px(50.)),
+        );
+        send_touch(
+            &mut platform_window,
+            2,
+            TouchPhase::Moved,
+            point(px(50.), px(100.)),
+        );
+        send_touch(
+            &mut platform_window,
+            2,
+            TouchPhase::Ended,
+            point(px(50.), px(100.)),
+        );
+        assert_eq!(platform_window.virtual_keyboard_requests(), 1);
+
+        // Occluding overlay blocks hit-test -> tapping must NOT request virtual keyboard.
+        window
+            .update(cx, |view, _, cx| {
+                view.occluded = true;
+                cx.notify();
+            })
+            .unwrap();
+        platform_window.simulate_frame_request(RequestFrameOptions::default());
+        send_touch(
+            &mut platform_window,
+            3,
+            TouchPhase::Started,
+            point(px(50.), px(50.)),
+        );
+        send_touch(
+            &mut platform_window,
+            3,
+            TouchPhase::Ended,
+            point(px(50.), px(50.)),
+        );
+        assert_eq!(platform_window.virtual_keyboard_requests(), 1);
+
+        // Read-only (`accepts_text_input == false`) must NOT request virtual keyboard.
+        window
+            .update(cx, |view, _, cx| {
+                view.occluded = false;
+                view.accepts = false;
+                cx.notify();
+            })
+            .unwrap();
+        platform_window.simulate_frame_request(RequestFrameOptions::default());
+        send_touch(
+            &mut platform_window,
+            4,
+            TouchPhase::Started,
+            point(px(50.), px(50.)),
+        );
+        send_touch(
+            &mut platform_window,
+            4,
+            TouchPhase::Ended,
+            point(px(50.), px(50.)),
+        );
+        assert_eq!(platform_window.virtual_keyboard_requests(), 1);
     }
 
     #[test]
