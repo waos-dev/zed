@@ -1631,6 +1631,7 @@ impl Element for TerminalElement {
                 cx,
                 |_, window, cx| {
                     window.handle_input(&self.focus, terminal_input_handler, cx);
+                    window.register_text_input_hitbox(&self.focus, &layout.hitbox);
 
                     window.on_key_event({
                         let this = self.terminal.clone();
